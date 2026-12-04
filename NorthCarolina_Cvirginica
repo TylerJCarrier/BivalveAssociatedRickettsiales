@@ -1,0 +1,124 @@
+#Project title: Bivalve-associated Rickettsiales: prevalence, diversity, and terrestrial relations
+#Project authors: Tyler J. Carrier, Thállitha S. W. J. Vieira, Rafael F. C. Vieira, Tal Ben-Horin, & Adam M. Reitzel
+#What: Pipeline for the characterization of Rickettsiales that are associated with Crassostrea virginica from North Carolina (USA)
+
+
+#load environment
+module load qiime2/amplicon-2024.10
+
+
+
+### IMPORT RAW FILES INTO QIIME2 ###
+qiime tools import \
+ --type 'SampleData[PairedEndSequencesWithQuality]' \
+ --input-path \
+ --input-format CasavaOneEightSingleLanePerSampleDirFmt \
+ --output-path
+
+
+### TRIM PRIMERS OFF READS #
+qiime cutadapt trim-paired \
+ --i-demultiplexed-sequences \
+ --p-front-f CCTACGGGNGGCWGCAG \
+ --p-front-r GACTACHVGGGTATCTAATCC \
+ --p-error-rate 0 \
+ --o-trimmed-sequences
+
+
+### JOIN/MERGE PAIRED-ENDS ###
+qiime vsearch merge-pairs \
+ --i-demultiplexed-seqs \
+ --o-merged-sequences \
+ --o-unmerged-sequences \
+ --p-minovlen 20 \
+ --p-maxdiffs 10 \
+ --p-minmergelen 350 \
+ --p-maxmergelen 550 \
+ --p-allowmergestagger \
+ --p-truncqual 10 \
+ --p-minlen 100
+
+
+### QUALITY CONTROL PAIRED-END BASED ON PHRED Q SCORES ###
+qiime quality-filter q-score \
+ --i-demux \
+ --o-filtered-sequences \
+ --o-filter-stats \
+ --p-quality-window 5 \
+ --p-min-quality 25 
+
+
+### REIMPORT FILTERED FILES WITH MODIFIED NAMES ###
+qiime tools export \
+ --input-path \
+ --output-path
+
+cp -r 
+mv 
+
+qiime tools import \
+ --type 'SampleData[SequencesWithQuality]' \
+ --input-path  \
+ --output-path \
+ --input-format SingleEndFastqManifestPhred33
+
+
+### DENOISE PROCESSED READS ###
+qiime deblur denoise-16S \
+ --i-demultiplexed-seqs\
+ --p-trim-length 400 \
+ --o-representative-sequences \
+ --o-table \
+ --p-sample-stats \
+ --o-stats
+
+
+### PHYLOGENY OF ALL SEQUENCES ###
+qiime alignment mafft \
+ --i-sequences \
+ --o-alignment 
+
+qiime alignment mask \
+ --i-alignment \
+ --o-masked-alignment 
+
+qiime phylogeny fasttree \
+ --i-alignment \
+ --o-tree 
+
+qiime phylogeny midpoint-root \
+ --i-tree \
+ --o-rooted-tree 
+
+
+### PROCESS FOR ALL TAXA ###
+qiime feature-classifier classify-sklearn \
+--i-classifier \
+--i-reads \
+--o-classification \
+--p-confidence disable \
+--p-read-orientation same
+
+
+### FILTER ARCHAEA, CHLOROPLAST, SINGLETONS ###
+qiime taxa filter-table \
+ --i-table \
+ --i-taxonomy \
+ --p-include "o__Rickettsiales" \
+ --p-mode contains \
+ --o-filtered-table
+
+qiime taxa filter-table \
+ --i-table \
+ --i-taxonomy \
+ --p-exclude "Mitochondria" \
+ --p-mode contains \
+ --o-filtered-table 
+
+
+#TAXA PLOTS
+qiime taxa barplot \
+ --i-table \
+ --i-taxonomy \
+ --m-metadata-file \
+ --o-visualization 
