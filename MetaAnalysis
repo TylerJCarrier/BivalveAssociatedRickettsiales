@@ -1,0 +1,524 @@
+#Project title: Bivalve-associated Rickettsiales: prevalence, diversity, and terrestrial relations
+#Project authors: Tyler J. Carrier, Thállitha S. W. J. Vieira, Rafael F. C. Vieira, Tal Ben-Horin, & Adam M. Reitzel
+#What: Pipeline for a meta-analysis of to characterize Rickettsiales that are associated with bivalves
+
+
+#DOWNLOAD DATA
+module load sra-tools/3.1.0
+
+mkdir /HOME/BivaleRickettsiales/rawreads/
+
+fastq-dump \
+ -A \
+ --outdir \
+ --split-files
+#perform for all BioProjects (Table S2) and only include samples in Table S1
+
+gzip FILE_1.fastq
+gzip FILE_2.fastq
+#repeat for each sample
+
+mv FILE_1.fastq.gz FILE_S0001_L001_R1_001.fastq.gz
+mv FILE_2.fastq.gz FILE_S0001_L001_R2_001.fastq.gz
+#repeat for each sample within each bioproject with a unique identifier (i.e., S####)
+
+
+#PRE-PROCESSING
+module load qiime2/amplicon-2024.10
+
+#Trim
+#option 1: single-end
+qiime tools import \
+ --type 'SampleData[SequencesWithQuality]' \
+ --input-path \
+ --input-format CasavaOneEightSingleLanePerSampleDirFmt \
+ --output-path 
+
+qiime cutadapt trim-single \
+ --i-demultiplexed-sequences \
+ --p-front \
+ --p-max-n 3 \
+ --o-trimmed-sequences
+#see, Table S2 for forward primers
+#Repeat for single-end studies
+
+#option 2: paired-end
+qiime tools import \
+ --type 'SampleData[PairedEndSequencesWithQuality]' \
+ --input-path \
+ --input-format CasavaOneEightSingleLanePerSampleDirFmt \
+ --output-path 
+
+qiime cutadapt trim-paired \
+ --i-demultiplexed-sequences \
+ --p-front-f \
+ --p-front-r \
+ --p-max-n 3 \
+ --o-trimmed-sequences 
+#see, Table S2 for forward and reverse primers
+#Repeat for paired-end studies
+
+
+#pair
+qiime vsearch merge-pairs \
+ --i-demultiplexed-seqs \
+ --o-merged-sequences \
+ --o-unmerged-sequences \
+ --p-minovlen 10 \
+ --p-maxdiffs 5 \
+ --p-allowmergestagger \
+ --p-truncqual 10 \
+ --p-minlen 100
+#This was only done for paired-end studies (see, Table S2)
+#'minlen' was not used for V6 samples because the amplicon is only 97 bp (see, Table S2)
+
+
+#quality filter
+qiime quality-filter q-score \
+ --i-demux \
+ --p-quality-window 5 \
+ --p-min-quality 25 \
+ --o-filtered-sequences \
+ --o-filter-stats
+
+
+#Reformat fastq files
+qiime tools export \
+ --input-path \
+ --output-path
+
+cd
+gunzip *.fastq.gz
+
+tr ' ' '_' <FILE_0_L001_R1_001.fastq >FILE_0_L001_R1_001_Mod.fastq
+
+awk '/^@/{print "@FILE_Genus-Species_" ++i; next}{print}' FILE_0_L001_R1_001_Mod.fastq > FILE_0_L001_R1_001_Mod2.fastq
+
+
+awk '/^+/{print "+"; next}{print}' FILE_0_L001_R1_001_Mod2.fastq > FILE_0_L001_R1_001_Mod3.fastq
+
+rm *_001.fastq
+rm *_001_Mod.fastq
+rm *_001_Mod2.fastq
+
+mv FILE_0_L001_R1_001_Mod3.fastq FILE.fastq
+
+grep -c "^$" *.fastq > BlankLine_Check.txt
+
+gzip *.fastq
+
+#discard incorrectly formatted sequences
+module load seqkit/2.9.0
+
+mkdir 
+
+seqkit \
+-o 
+
+
+#Re-import
+qiime tools import \
+ --type 'SampleData[SequencesWithQuality]' \
+ --input-path \
+ --input-format SingleEndFastqManifestPhred33 \
+ --output-path 
+
+
+#deblur
+qiime deblur denoise-16S \
+ --i-demultiplexed-seqs \
+ --p-trim-length 250 \
+ --o-representative-sequences \
+ --o-table \
+ --p-min-reads 2 \
+ --p-min-size 1 \
+ --p-sample-stats \
+ --o-stats 
+
+
+#merge tables and representative sequences
+qiime feature-table merge \
+--i-tables \
+--p-overlap-method sum \
+--o-merged-table \
+--verbose
+
+qiime feature-table merge-seqs \
+--i-data \
+--o-merged-data
+
+
+#assign taxa
+qiime feature-classifier classify-sklearn \
+ --i-classifier \
+ --i-reads \
+ --o-classification \
+ --p-confidence 'disable' \
+ --p-read-orientation same
+
+
+#filter data table to only include Rickettsiales
+qiime taxa filter-table \
+ --i-table \
+ --i-taxonomy \
+ --p-include "o__Rickettsiales" \
+ --p-mode contains \
+ --o-filtered-table
+
+qiime taxa filter-table \
+ --i-table \
+ --i-taxonomy \
+ --p-exclude "Mitochondria" \
+ --p-mode contains \
+ --o-filtered-table
+
+qiime taxa filter-seqs \
+ --i-sequences \
+ --i-taxonomy \
+ --p-include "o__Rickettsiales" \
+ --p-mode contains \
+ --o-filtered-sequences
+
+qiime taxa filter-seqs \
+ --i-sequences \
+ --i-taxonomy \
+ --p-exclude "Mitochondria" \
+ --p-mode contains \
+ --o-filtered-sequences
+
+
+#assign taxa for only Rickettsiales 
+qiime feature-classifier classify-sklearn \
+ --i-classifier \
+ --i-reads \
+ --o-classification \
+ --p-confidence 'disable' \
+ --p-read-orientation same
+
+
+#create pylogeny of all sequences
+qiime alignment mafft \
+ --i-sequences \
+ --p-parttree \
+ --o-alignment
+
+qiime alignment mask \
+ --i-alignment \
+ --o-masked-alignment
+
+qiime phylogeny fasttree \
+ --i-alignment \
+ --o-tree
+
+qiime phylogeny midpoint-root \
+ --i-tree \
+ --o-rooted-tree
+
+
+#ANALYSIS
+##Alpha diversty
+qiime diversity alpha-phylogenetic \
+ --i-table \
+ --i-phylogeny \
+ --p-metric faith_pd \
+ --output-dir
+
+qiime diversity alpha \
+--i-table  \
+--p-metric observed_features \
+--output-dir
+
+qiime diversity alpha \
+--i-table  \
+--p-metric mcintosh_e \
+--output-dir
+
+qiime diversity alpha \
+--i-table  \
+--p-metric mcintosh_d \
+--output-dir
+
+
+##Beta diversity: all bivalve species
+qiime feature-table relative-frequency \
+ --i-table \
+ --o-relative-frequency-table
+
+qiime diversity beta \
+ --i-table \
+ --p-metric braycurtis \
+ --o-distance-matrix
+
+qiime diversity pcoa \
+ --i-distance-matrix \
+ --o-pcoa
+
+#This PCOA was exported to R
+rm(list=ls())
+setwd("C:/HOME")
+
+library(tidyverse)
+library(svglite)
+library(qiime2R)
+library(ggplot2)
+library(vegan)
+
+metadata<-read_q2metadata("FILE")
+braycurtis<-read_qza("FILE")
+
+#species and geography
+braycurtis$data$Vectors %>%
+  select(SampleID, PC1, PC2) %>%
+  left_join(metadata) %>%
+  ggplot(aes(x=PC1, y=PC2, color = `Species`, shape = `Continent`)) +
+  scale_color_manual(values = c("Ameritella mitchelli" = "#E69B99", "Crassostrea virginica" = "#B07599", "Ischadium recurvum" = "#926B9C", "Macoma balthica" = "#75659C", "Magallana gigas" = "#59629B", "Ostrea edulis" = "#3E618D", "Ostrea lurida" = "#235F7B", "Pinctada margaritifera" = "#095C60", "Saccostrea glomerata" = "#0E5347", "Saccostrea spathulata" = "#24492E")) +
+  geom_point(alpha=0.66, size = 2) + 
+  theme_q2r() +
+  xlab(paste(round(100*braycurtis$data$ProportionExplained[1],2),"%")) +
+  ylab(paste(round(100*braycurtis$data$ProportionExplained[2],2),"%"))
+ggsave("FILE.svg", height=4, width=5.5, device="svg")
+
+dist_matrix <- read.csv("distance-matrix.csv", row.names = 1)
+adonis2_results <- adonis2(dist_matrix ~ Continent + Species + Continent:Species,
+                   data = metadata,
+                   by = "terms",
+                   permutations = 999,
+                   method = "bray")
+
+#species and geography, with total sequences as color
+braycurtis$data$Vectors %>%
+  select(SampleID, PC1, PC2) %>%
+  left_join(metadata) %>%
+  ggplot(aes(x=PC1, y=PC2, color=`TotalSeqLog`)) +
+  geom_point(alpha=1, size = 2) + 
+  theme_q2r() +
+  scale_colour_gradient2(low = "red", mid = "white", high = "blue", midpoint = 2.5, name="TotalSeqLog") +
+  xlab(paste(round(100*braycurtis$data$ProportionExplained[1],2),"%")) +
+  ylab(paste(round(100*braycurtis$data$ProportionExplained[2],2),"%"))
+ggsave("FILE.svg", height=4, width=5.5, device="svg")
+
+#species and geography, with alpha diversity as color
+braycurtis$data$Vectors %>%
+  select(SampleID, PC1, PC2) %>%
+  left_join(metadata) %>%
+  ggplot(aes(x=PC1, y=PC2, color=`TotalASVsLog`)) +
+  geom_point(alpha=1, size = 2) + 
+  theme_q2r() +
+  scale_colour_gradient2(low = "red", mid = "white", high = "blue", midpoint = 1.1, name="TotalASVsLog") +
+  xlab(paste(round(100*braycurtis$data$ProportionExplained[1],2),"%")) +
+  ylab(paste(round(100*braycurtis$data$ProportionExplained[2],2),"%"))
+ggsave("FILE.svg", height=4, width=5.5, device="svg")
+
+braycurtis$data$Vectors %>%
+  select(SampleID, PC1, PC2) %>%
+  left_join(metadata) %>%
+  ggplot(aes(x=PC1, y=PC2, color=`PhyloDiv`)) +
+  geom_point(alpha=1, size = 2) + 
+  theme_q2r() +
+  scale_colour_gradient2(low = "red", mid = "white", high = "blue", midpoint = 7.5, name="PhyloDiv") +
+  xlab(paste(round(100*braycurtis$data$ProportionExplained[1],2),"%")) +
+  ylab(paste(round(100*braycurtis$data$ProportionExplained[2],2),"%"))
+ggsave("FILE.svg", height=4,width=5.5, device="svg")
+
+#species and geography, with primer region as color
+braycurtis$data$Vectors %>%
+  select(SampleID, PC1, PC2) %>%
+  left_join(metadata) %>%
+  ggplot(aes(x=PC1, y=PC2, color = `Primer`)) +
+  scale_color_manual(values = c("V1-V2" = "#E69B99", "V1-V3" = "#B07599", "V3-V4" = "#75659C", "V4" = "#3E618D", "V4-V5" = "#095C60", "V6" = "#24492E")) +
+  geom_point(alpha=0.66, size = 2) + 
+  theme_q2r() +
+  xlab(paste(round(100*braycurtis$data$ProportionExplained[1],2),"%")) +
+  ylab(paste(round(100*braycurtis$data$ProportionExplained[2],2),"%"))
+ggsave("FILE.svg", height=4, width=5.5, device="svg")
+
+
+#Statistics for beta diversity
+qiime diversity beta-group-significance \
+ --i-dista \
+ --m-metadata-file \
+ --m-metadata-column Species \
+ --p-method anosim \
+ --p-pairwise \
+ --o-visualization
+
+qiime diversity beta-group-significance \
+ --i-dista \
+ --m-metadata-file \
+ --m-metadata-column Species \
+ --p-method permanova \
+ --p-pairwise \
+ --o-visualization
+#this was repeated for ContinentSpecies, PrimerRegion
+
+
+##Beta diversity: Magallana gigas only
+qiime feature-table filter-samples \
+ --i-table \
+ --m-metadata-file \
+ --o-filtered-table \
+ --p-no-exclude-ids
+
+qiime feature-table relative-frequency \
+ --i-table \
+ --o-relative-frequency-table
+
+qiime diversity beta \
+ --i-table \
+ --p-metric braycurtis \
+ --o-distance-matrix
+
+qiime diversity pcoa \
+ --i-distance-matrix \
+ --o-pcoa 
+
+
+#This PCOA was exported to R
+rm(list=ls())
+setwd("C:HOME")
+
+library(tidyverse)
+library(svglite)
+library(qiime2R)
+library(ggplot2)
+library(vegan)
+
+metadata<-read_q2metadata("FILE.txt")
+braycurtis<-read_qza("FILE.qza")
+
+braycurtis$data$Vectors %>%
+  select(SampleID, PC1, PC2) %>%
+  left_join(metadata) %>%
+  ggplot(aes(x=PC1, y=PC2, color = `Continent`)) +
+  scale_color_manual(values = c("Asia" = "gray", "Europe" = "#D2B483", "North America" = "#454815", "Oceania" = "#291306")) +
+  geom_point(alpha=0.66, size = 2) + 
+  theme_q2r() +
+  xlab(paste(round(100*braycurtis$data$ProportionExplained[1],2),"%")) +
+  ylab(paste(round(100*braycurtis$data$ProportionExplained[2],2),"%"))
+ggsave("FILE.svg", height=4, width=5.5, device="svg")
+
+#statistics
+qiime diversity beta-group-significance \
+ --i-dista \
+ --m-metadata-file \
+ --m-metadata-column Species \
+ --p-method anosim \
+ --p-pairwise \
+ --o-visualization
+
+qiime diversity beta-group-significance \
+ --i-dista \
+ --m-metadata-file \
+ --m-metadata-column Species \
+ --p-method permanova \
+ --p-pairwise \
+ --o-visualization
+
+
+##Taxonomic plots
+qiime feature-table group \
+ --i-table \
+ --m-metadata-file \
+ --m-metadata-column ContinentSpecies \
+ --p-mode sum \
+ --p-axis sample \
+ --o-grouped-table
+
+qiime taxa barplot \
+ --i-table \
+ --i-taxonomy \
+ --m-metadata-file \
+ --o-visualization
+
+#This PCOA was exported to R
+rm(list=ls())
+setwd("C:HOME")
+
+library(tidyverse)
+library(qiime2R)
+library(PNWColors)
+
+metadata<-read_q2metadata("FILE.txt")
+SVs<-read_qza("FILE.qza")$data
+taxonomy<-read_qza("FILE.qza")$data %>% parse_taxonomy()
+
+taxasums<-summarize_taxa(SVs, taxonomy)$Family
+taxa_barplot(taxasums, metadata, "ContinentSpecies")
+ggsave("FILE.svg", height=4, width=8, device="svg")
+
+
+##Taxonomic comparisons 
+qiime feature-table group \
+ --i-table \
+ --m-metadata-file \
+ --m-metadata-column Continent \
+ --p-mode sum \
+ --p-axis sample \
+ --o-grouped-table
+
+qiime tools export \
+ --input-path \
+ --output-path
+
+biom convert \
+-i \
+-o \
+--to-tsv
+#This data was then used to manually curate which Rickettsiales families, genera, and species were observed across geographic regions
+
+
+##Gammma rarefaction
+rm(list=ls())
+setwd("C:HOME")
+
+library(vegan)
+library(tidyverse)
+
+#load data
+my_data <- read.csv("FILE.csv")
+my_data_transposed <- as.data.frame(t(my_data))
+
+#perform gamma rarefaction
+pa_matrix <- as.data.frame(my_data_transposed > 0)
+
+sac <- specaccum(pa_matrix, method="exact")
+
+sac_data <- data.frame(
+  Sites = sac$sites,
+  Richness = sac$richness,
+  SD = sac$sd
+)
+write.csv(sac_data, "FILE.csv", row.names = FALSE)
+
+plot(sac,
+     ci = 0,
+     lwd = 2,
+     col = "black",
+     xlab = "Number of Samples",
+     ylab = "Number of Features",
+     main = "Species Accumulation Curve"
+)
+
+#extrapolate maximum
+fitted_model <- fitspecaccum(sac, model = "michaelis-menten")
+new_data <- data.frame(x = c(1:1000000000))
+new_data <- data.frame(x = c(1:1050000))
+extrapolated_richness <- predict(fitted_model, newdata = new_data)
+#extrapolated_richness2 <- predict(fitted_model, newdata = 1000000000)
+print(extrapolated_richness)
+
+max_prediction <- max(extrapolated_richness)
+print(max_prediction)
+
+
+pred_df <- data.frame(predicted = extrapolated_richness)
+write.csv(pred_df, "species_accumulation_results_Ext.csv", row.names = FALSE)
+
+plot(pred_df,
+     lwd = 1,
+     col = "black",
+     xlab = "Number of Samples",
+     ylab = "Number of Features",
+     main = "Species Accumulation Curve"
+)
+
